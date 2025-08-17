@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OpenIddict Demo Client - Protected Data</title>
+    <!-- Tailwind CSS CDN for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+    <div class="bg-white p-8 rounded-xl shadow-lg w-full max-w-lg space-y-6 text-center">
+        <h1 class="text-3xl font-bold text-gray-800">البيانات المحمية</h1>
+        <p class="text-gray-600">أنت الآن مسجل الدخول بنجاح. يمكنك الوصول إلى البيانات المحمية.</p>
+
+        <!-- API interaction section -->
+        <div class="space-y-4">
+            <button id="get-data-button" class="w-full px-4 py-2 text-white font-semibold bg-green-600 rounded-lg hover:bg-green-700 transition-colors duration-200">
+                الحصول على بيانات محمية
+            </button>
+            <button id="logout-button" class="w-full px-4 py-2 text-white font-semibold bg-red-600 rounded-lg hover:bg-red-700 transition-colors duration-200">
+                تسجيل الخروج
+            </button>
+        </div>
+
+        <!-- Output section -->
+        <div class="mt-8 p-4 bg-gray-50 rounded-lg text-left">
+            <h2 class="text-xl font-bold text-gray-800">الرسالة:</h2>
+            <pre id="output-message" class="mt-2 p-2 bg-white rounded-lg text-sm text-gray-700 whitespace-pre-wrap break-words"></pre>
+        </div>
+    </div>
+
+    <script>
+        // Set your Identity Server and client details here
+        const issuer = 'https://localhost:7067'; // Change this to your Identity Server's URL and port
+        const clientId = 'my-client-id';
+        const redirectUri = 'https://localhost:4200/protected.html'; // This MUST match the new redirect URI
+        const loginPageUrl = 'https://localhost:4200/index.html'; // Added a new variable for the login page URL
+        
+        const getDataButton = document.getElementById('get-data-button');
+        const logoutButton = document.getElementById('logout-button');
+        const outputMessage = document.getElementById('output-message');
+
+        // Function to display messages in the output section
+        function displayMessage(message, isError = false) {
+            outputMessage.textContent = message;
+            outputMessage.style.color = isError ? 'red' : 'green';
+        }
+
+        // --- Handle the callback from the server ---
+        async function handleCallback() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const code = urlParams.get('code');
+            const serverState = urlParams.get('state');
+
+            // Verify the state to prevent CSRF attacks
+            if (serverState !== localStorage.getItem('state')) {
+                displayMessage("خطأ: تم رفض الطلب بسبب عدم تطابق الـ state.", true);
+                return;
+            }
+
+            if (code) {
+                // Exchange the authorization code for an access token
+                try {
+                    const codeVerifier = localStorage.getItem('code_verifier');
+                    const response = await fetch(`${issuer}/connect/token`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded'
+                        },
+                        body: new URLSearchParams({
+                            grant_type: 'authorization_code',
+                            client_id: clientId,
+                            redirect_uri: redirectUri,
+                            code: code,
+                            code_verifier: codeVerifier
+                        })
+                    });
+
+                    const data = await response.json();
+                    if (response.ok) {
+                        localStorage.setItem('access_token', data.access_token);
+                        localStorage.setItem('refresh_token', data.refresh_token);
+                        displayMessage("تم تسجيل الدخول بنجاح! تم حفظ الـ token.");
+                    } else {
+                        displayMessage(`خطأ في الحصول على الـ token: ${data.error_description || data.error}`, true);
+                        // Redirect to login page on failure
+                        setTimeout(() => window.location.href = loginPageUrl, 3000);
+                    }
+                } catch (error) {
+                    displayMessage(`حدث خطأ غير متوقع: ${error.message}`, true);
+                    // Redirect to login page on failure
+                    setTimeout(() => window.location.href = loginPageUrl, 3000);
+                }
+            } else {
+                // If there's no code, check for a stored token and display status
+                const accessToken = localStorage.getItem('access_token');
+                if (accessToken) {
+                    displayMessage("أنت مسجل الدخول حاليًا.");
+                } else {
+                    // Redirect to login page if no code and no token
+                    setTimeout(() => window.location.href = loginPageUrl, 3000);
+                }
+            }
+        }
+
+        // --- Use the access token to get protected data ---
+        getDataButton.addEventListener('click', async () => {
+            const accessToken = localStorage.getItem('access_token');
+            if (!accessToken) {
+                displayMessage("لا يوجد access token. يرجى تسجيل الدخول أولاً.", true);
+                return;
+            }
+
+            try {
+                const response = await fetch(`${issuer}/protected`, {
+                    headers: {
+                        'Authorization': `Bearer ${accessToken}`
+                    }
+                });
+
+                const data = await response.json();
+                if (response.ok) {
+                    displayMessage(`تم الحصول على البيانات المحمية: ${JSON.stringify(data, null, 2)}`);
+                } else {
+                    displayMessage(`فشل في الوصول إلى البيانات المحمية: ${data.error || response.statusText}`, true);
+                }
+            } catch (error) {
+                displayMessage(`حدث خطأ في الاتصال بالـ API: ${error.message}`, true);
+            }
+        });
+
+        // --- Handle logout ---
+        logoutButton.addEventListener('click', () => {
+            localStorage.removeItem('access_token');
+            localStorage.removeItem('refresh_token');
+            displayMessage("تم تسجيل الخروج بنجاح.");
+            // Redirect to the login page
+            setTimeout(() => window.location.href = loginPageUrl, 1000);
+        });
+
+        // Initial check on page load to handle the callback
+        handleCallback();
+
+    </script>
+</body>
+</html>
